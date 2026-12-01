@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141824"/>
+      <stop offset="100%" stop-color="#090b10"/>
+    </linearGradient>
+    <linearGradient id="sWave" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#cbd5e1"/>
+    </linearGradient>
+    <linearGradient id="bars" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#93c5fd"/>
+      <stop offset="50%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded matte-black Antigravity-style squircle -->
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#bg)" stroke="#2b3142" stroke-width="4"/>
+
+  <!-- Compact straight-line geometric 'S' (shorter horizontal bars, no curves) -->
+  <path d="M 90 94 L 50 94 L 50 128 L 90 128 L 90 162 L 50 162"
+        fill="none"
+        stroke="url(#sWave)"
+        stroke-width="11"
+        stroke-linecap="square"
+        stroke-linejoin="miter"/>
+
+  <!-- Whisper 3-bar soundwave logo matching the top-bar icon ratio -->
+  <rect x="126" y="105" width="16" height="46" rx="8" fill="url(#bars)" opacity="0.92"/>
+  <rect x="160" y="79" width="16" height="98" rx="8" fill="url(#bars)"/>
+  <rect x="194" y="105" width="16" height="46" rx="8" fill="url(#bars)" opacity="0.92"/>
+</svg>
