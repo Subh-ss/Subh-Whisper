@@ -22,7 +22,7 @@ Lightweight, 100% local voice-to-text dictation for Ubuntu GNOME (Wayland & X11)
 
 ## Install on Any Ubuntu Machine
 ```bash
-git clone https://github.com/subh-ss/subh-whisper.git
+git clone https://github.com/Subham-ss-77/subh-whisper.git
 cd subh-whisper
 chmod +x install.sh
 ./install.sh
