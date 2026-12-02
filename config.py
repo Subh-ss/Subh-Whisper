@@ -72,6 +72,12 @@ class AppConfig:
     last_transcript: str = ""
 
 
+def resource_path(*parts: str) -> Path:
+    """Resolve bundled resource paths in both source and PyInstaller --onefile builds."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base.joinpath(*parts)
+
+
 def load_config() -> AppConfig:
     """Load configuration from disk, returning defaults on missing or invalid data."""
     if not CONFIG_FILE.exists():

@@ -89,20 +89,46 @@ class AudioRecorder:
 
 
 class WhisperEngine:
-    """Caches faster-whisper models (auto GPU/CUDA if present, else 2-thread int8 CPU)."""
+    """Caches faster-whisper models (auto GPU/CUDA with automatic 2-thread CPU fallback)."""
 
     def __init__(self) -> None:
         self._models: dict[str, WhisperModel] = {}
         self._lock = threading.Lock()
+        self._force_cpu = False
 
-    @staticmethod
-    def _device_config() -> tuple[str, str, int]:
+    @property
+    def has_cuda(self) -> bool:
+        if self._force_cpu:
+            return False
         try:
-            if ctranslate2.get_cuda_device_count() > 0:
-                return "cuda", "float16", 0
+            return ctranslate2.get_cuda_device_count() > 0
         except Exception:
-            pass
+            return False
+
+    def _device_config(self) -> tuple[str, str, int]:
+        if self.has_cuda:
+            return "cuda", "float16", 0
         return "cpu", "int8", 2
+
+    def _load_model(self, model_name: str, force_cpu: bool = False) -> WhisperModel:
+        device, compute_type, threads = (
+            ("cpu", "int8", 2) if force_cpu else self._device_config()
+        )
+        kwargs: dict[str, object] = {
+            "device": device,
+            "compute_type": compute_type,
+        }
+        if threads > 0:
+            kwargs["cpu_threads"] = threads
+        try:
+            return WhisperModel(model_name, **kwargs)
+        except Exception:
+            if device == "cuda":
+                self._force_cpu = True
+                return WhisperModel(
+                    model_name, device="cpu", compute_type="int8", cpu_threads=2
+                )
+            raise
 
     def get_model(self, model_name: str) -> WhisperModel:
         with self._lock:
@@ -111,14 +137,7 @@ class WhisperEngine:
                 if len(self._models) >= 2:
                     oldest_key = next(iter(self._models))
                     self._models.pop(oldest_key, None)
-                device, compute_type, threads = self._device_config()
-                kwargs: dict[str, object] = {
-                    "device": device,
-                    "compute_type": compute_type,
-                }
-                if threads > 0:
-                    kwargs["cpu_threads"] = threads
-                model = WhisperModel(model_name, **kwargs)
+                model = self._load_model(model_name, force_cpu=self._force_cpu)
                 self._models[model_name] = model
             return model
 
@@ -138,19 +157,39 @@ class WhisperEngine:
                 probability=0.0,
             )
 
-        model = self.get_model(model_name)
         lang_arg = None if language == "auto" else language
-        raw_segments, info = model.transcribe(
-            audio,
-            language=lang_arg,
-            beam_size=beam_size,
-            vad_filter=True,
-        )
-        segments = [
-            TranscriptionSegment(start=float(s.start), end=float(s.end), text=s.text.strip())
-            for s in raw_segments
-            if s.text.strip()
-        ]
+        model = self.get_model(model_name)
+        try:
+            raw_segments, info = model.transcribe(
+                audio,
+                language=lang_arg,
+                beam_size=beam_size,
+                vad_filter=True,
+            )
+            segments = [
+                TranscriptionSegment(start=float(s.start), end=float(s.end), text=s.text.strip())
+                for s in raw_segments
+                if s.text.strip()
+            ]
+        except Exception:
+            if not self.has_cuda:
+                raise
+            # CUDA DLLs missing or runtime error: fall back permanently to CPU
+            self._force_cpu = True
+            with self._lock:
+                self._models.pop(model_name, None)
+            model = self.get_model(model_name)
+            raw_segments, info = model.transcribe(
+                audio,
+                language=lang_arg,
+                beam_size=beam_size,
+                vad_filter=True,
+            )
+            segments = [
+                TranscriptionSegment(start=float(s.start), end=float(s.end), text=s.text.strip())
+                for s in raw_segments
+                if s.text.strip()
+            ]
         text = " ".join(s.text for s in segments).strip()
         detected_lang = info.language or (language if language != "auto" else "unknown")
         prob = float(getattr(info, "language_probability", 0.0) or 0.0)

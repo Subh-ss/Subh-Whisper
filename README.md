@@ -2,17 +2,12 @@
 
 Lightweight, 100% local voice-to-text dictation for **Windows 10 / 11**, powered by `faster-whisper`, **PySide6**, **sounddevice**, **pystray**, and Win32 **`SendInput`**.
 
-## Features
-- **System Tray Soundwave Icon**: Runs in the Windows taskbar notification area near the clock:
-  - **Light Gray**: Idle
-  - **Blue**: Live typing directly at your active cursor (`Ctrl + Alt + W`)
-  - **Deep Red**: Dictating inside the floating Subh Whisper UI (`Ctrl + Alt + U`)
-- **Zero-Prompt Direct Typing**: Uses Windows native `SendInput` (`KEYEVENTF_UNICODE`) so English, Hindi, and Unicode text types smoothly into any chat box without permission popups.
-- **CPU-Light & Focus-Safe**:
-  - Auto-uses NVIDIA CUDA (`float16`) if available, or 2-thread `int8` CPU with an RMS silence gate so idle pauses use 0% CPU.
-  - Instantly halts and clears preview buffers if you press `Backspace`, click away, switch windows, or press `Alt+Tab` / `Win`.
+## Option 1: Download `SubhWhisper.exe` (Easiest)
+1. Open the [**Releases**](https://github.com/Subh-ss/Subh-Whisper/releases) page and download **`SubhWhisper.exe`** from the latest Windows release (`v*-win`).
+2. Double-click `SubhWhisper.exe` — the 3-bar soundwave icon appears near your Windows clock.
+3. Press **`Ctrl + Alt + W`** to direct-type at your cursor (blue icon), or **`Ctrl + Alt + U`** for the matte-black floating UI (deep red icon).
 
-## Install on Windows 10 / 11
+## Option 2: Install or Build from Source
 Requirements: **Python 3.10+** installed (with `Add python.exe to PATH` checked).
 
 ```powershell
@@ -21,4 +16,12 @@ cd Subh-Whisper
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The installer creates an isolated `.venv`, builds the `.ico` icon, adds **Subh Whisper** to your Desktop, Start Menu, and Windows Startup, and launches it in the system tray.
+To build `dist\SubhWhisper.exe` locally on Windows:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
+```
+
+## Features
+- **Works With or Without an NVIDIA GPU**: Automatically uses CUDA (`float16`) if available and falls back seamlessly to 2-thread `int8` CPU with an RMS silence gate so idle pauses use 0% CPU.
+- **Zero-Prompt Direct Typing**: Uses Windows native `SendInput` (`KEYEVENTF_UNICODE`) so English, Hindi, and Unicode type smoothly into any chat box.
+- **Focus & Backspace Guard**: Instantly halts typing and clears preview buffers if you press `Backspace`, click away, switch windows, or press `Alt+Tab` / `Win`.

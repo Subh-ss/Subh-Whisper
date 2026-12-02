@@ -20,6 +20,7 @@ from config import (
     format_hotkey_label,
     load_config,
     parse_win32_hotkey,
+    resource_path,
     save_config,
 )
 from recorder import SAMPLE_RATE, AudioRecorder, WhisperEngine
@@ -268,6 +269,8 @@ class SubhWhisperWindowsApp:
             pass
 
     def _live_model_name(self) -> str:
+        if self.engine.has_cuda:
+            return self.cfg.model
         return "base" if self.cfg.model == "base" else "tiny"
 
     def _start_ipc_server(self) -> None:
@@ -614,9 +617,7 @@ def main() -> None:
     qt_app.setApplicationName("Subh Whisper")
     qt_app.setQuitOnLastWindowClosed(False)
 
-    from pathlib import Path
-
-    ico = Path(__file__).resolve().parent / "icons" / "subh-whisper.ico"
+    ico = resource_path("icons", "subh-whisper.ico")
     if ico.exists():
         qt_app.setWindowIcon(QIcon(str(ico)))
 

@@ -21,7 +21,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config import LANGUAGE_OPTIONS, MODEL_OPTIONS, AppConfig, format_hotkey_label
+from config import (
+    LANGUAGE_OPTIONS,
+    MODEL_OPTIONS,
+    AppConfig,
+    format_hotkey_label,
+    resource_path,
+)
 
 STYLESHEET = """
 QFrame#agCard {
@@ -282,7 +288,7 @@ class WhisperFlowWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setFixedWidth(540)
 
-        ico = Path(__file__).resolve().parent / "icons" / "subh-whisper.ico"
+        ico = resource_path("icons", "subh-whisper.ico")
         if ico.exists():
             self.setWindowIcon(QIcon(str(ico)))
 
