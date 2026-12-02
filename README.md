@@ -1,29 +1,24 @@
-# Subh Whisper
+# Subh Whisper (Windows Edition)
 
-Lightweight, 100% local voice-to-text dictation for Ubuntu GNOME (Wayland & X11), powered by `faster-whisper`.
+Lightweight, 100% local voice-to-text dictation for **Windows 10 / 11**, powered by `faster-whisper`, **PySide6**, **sounddevice**, **pystray**, and Win32 **`SendInput`**.
 
 ## Features
-- **Top-Bar Soundwave Indicator**: Runs quietly in your Ubuntu GNOME top bar with state colors:
+- **System Tray Soundwave Icon**: Runs in the Windows taskbar notification area near the clock:
   - **Light Gray**: Idle
-  - **Blue**: Live typing directly into an active chat box or input field
-  - **Deep Red**: Dictating inside the floating Subh Whisper UI
-- **Two Dedicated Shortcuts**:
-  - **`Ctrl + Alt + W`** (`--toggle`): Direct Type at Cursor (no UI popup; streams words straight into whichever text box is focused).
-  - **`Ctrl + Alt + U`** (`--toggle-ui`): Opens the rounded matte-black floating UI and streams live text inside it.
-- **Safety & CPU Guardrails**:
-  - Isolated in a `.venv` (never modifies Ubuntu's system Python).
-  - Caps CPU threads (`cpu_threads=2`) with an RMS silence gate so idle pauses use 0% CPU.
-  - Instantly halts and clears preview buffers if you press `Backspace`, click away, or switch windows.
+  - **Blue**: Live typing directly at your active cursor (`Ctrl + Alt + W`)
+  - **Deep Red**: Dictating inside the floating Subh Whisper UI (`Ctrl + Alt + U`)
+- **Zero-Prompt Direct Typing**: Uses Windows native `SendInput` (`KEYEVENTF_UNICODE`) so English, Hindi, and Unicode text types smoothly into any chat box without permission popups.
+- **CPU-Light & Focus-Safe**:
+  - Auto-uses NVIDIA CUDA (`float16`) if available, or 2-thread `int8` CPU with an RMS silence gate so idle pauses use 0% CPU.
+  - Instantly halts and clears preview buffers if you press `Backspace`, click away, switch windows, or press `Alt+Tab` / `Win`.
 
-## Requirements (Ubuntu GNOME)
-- Python 3 + `python3-gi` (preinstalled on Ubuntu)
-- `pw-record` (PipeWire) or `arecord` (ALSA)
-- `ubuntu-appindicators@ubuntu.com` GNOME extension (enabled by default on Ubuntu)
+## Install on Windows 10 / 11
+Requirements: **Python 3.10+** installed (with `Add python.exe to PATH` checked).
 
-## Install on Any Ubuntu Machine
-```bash
-git clone https://github.com/Subh-ss/subh-whisper.git
-cd subh-whisper
-chmod +x install.sh
-./install.sh
+```powershell
+git clone -b windows https://github.com/Subh-ss/Subh-Whisper.git
+cd Subh-Whisper
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+The installer creates an isolated `.venv`, builds the `.ico` icon, adds **Subh Whisper** to your Desktop, Start Menu, and Windows Startup, and launches it in the system tray.

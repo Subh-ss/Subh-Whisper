@@ -1,19 +1,22 @@
-"""Configuration persistence and GNOME custom keyboard shortcut management."""
+"""Configuration persistence, Win32 hotkey parsing, and Windows autostart helpers."""
 
 from __future__ import annotations
 
-import ast
 import json
-import subprocess
+import os
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Optional
 
-CONFIG_DIR = Path.home() / ".config" / "whisper-flow"
+APPDATA_DIR = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+LOCALAPPDATA_DIR = Path(
+    os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")
+)
+CONFIG_DIR = APPDATA_DIR / "SubhWhisper"
 CONFIG_FILE = CONFIG_DIR / "config.json"
-CACHE_DIR = Path.home() / ".cache" / "whisper-flow"
-SOCKET_PATH = CACHE_DIR / "control.sock"
-LAUNCHER_PATH = Path.home() / ".local" / "bin" / "subh-whisper"
+CACHE_DIR = LOCALAPPDATA_DIR / "SubhWhisper"
+PORT_FILE = CACHE_DIR / "control.port"
 
 MODEL_OPTIONS = [
     ("tiny", "Ultra-Light (tiny)"),
@@ -34,10 +37,28 @@ LANGUAGE_OPTIONS = [
     ("zh", "Chinese"),
 ]
 
-GNOME_MEDIA_KEYS_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
-GNOME_CUSTOM_KEY_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding"
-GNOME_DIRECT_KEY_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/whisper-flow/"
-GNOME_UI_KEY_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/subh-whisper-ui/"
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
+MOD_NOREPEAT = 0x4000
+
+_SPECIAL_VK = {
+    "space": 0x20,
+    "return": 0x0D,
+    "enter": 0x0D,
+    "tab": 0x09,
+    "escape": 0x1B,
+    "esc": 0x1B,
+    "insert": 0x2D,
+    "delete": 0x2E,
+    "home": 0x24,
+    "end": 0x23,
+    "page_up": 0x21,
+    "page_down": 0x22,
+    "pause": 0x13,
+    **{f"f{i}": 0x6F + i for i in range(1, 13)},
+}
 
 
 @dataclass
@@ -48,9 +69,7 @@ class AppConfig:
     ui_hotkey: str = "<Control><Alt>u"
     auto_copy: bool = True
     live_type: bool = True
-    auto_hide_on_copy: bool = False
     last_transcript: str = ""
-    portal_restore_token: str = ""
 
 
 def load_config() -> AppConfig:
@@ -72,68 +91,60 @@ def save_config(cfg: AppConfig) -> None:
     CONFIG_FILE.write_text(json.dumps(asdict(cfg), indent=2), encoding="utf-8")
 
 
-def _run_gsettings(args: list[str]) -> Optional[str]:
-    try:
-        res = subprocess.run(
-            ["gsettings", *args],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        return res.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+def parse_win32_hotkey(accel: str) -> Optional[tuple[int, int]]:
+    """Convert '<Control><Alt>w' into (win32_modifiers, virtual_key_code)."""
+    if not accel:
         return None
+    mods = MOD_NOREPEAT
+    rest = accel
+    token_map = {
+        "<Control>": MOD_CONTROL,
+        "<Primary>": MOD_CONTROL,
+        "<Ctrl>": MOD_CONTROL,
+        "<Alt>": MOD_ALT,
+        "<Shift>": MOD_SHIFT,
+        "<Super>": MOD_WIN,
+        "<Win>": MOD_WIN,
+    }
+    for tok, flag in token_map.items():
+        if tok.lower() in rest.lower():
+            mods |= flag
+            idx = rest.lower().find(tok.lower())
+            rest = rest[:idx] + rest[idx + len(tok) :]
+
+    key = rest.strip().lower()
+    if not key:
+        return None
+    if len(key) == 1 and ("a" <= key <= "z" or "0" <= key <= "9"):
+        return mods, ord(key.upper())
+    if key in _SPECIAL_VK:
+        return mods, _SPECIAL_VK[key]
+    return None
 
 
-def _set_custom_key(path: str, name: str, command: str, binding: str) -> bool:
-    current_raw = _run_gsettings(["get", GNOME_MEDIA_KEYS_SCHEMA, "custom-keybindings"])
-    if current_raw is None:
+def set_windows_autostart(enabled: bool, command: Optional[str] = None) -> bool:
+    """Register or remove Subh Whisper from HKCU Run autostart on Windows."""
+    if sys.platform != "win32":
         return False
+    try:
+        import winreg
 
-    if current_raw.startswith("@as "):
-        current_list: list[str] = []
-    else:
-        try:
-            parsed = ast.literal_eval(current_raw)
-            current_list = list(parsed) if isinstance(parsed, (list, tuple)) else []
-        except (SyntaxError, ValueError):
-            current_list = []
-
-    if path not in current_list:
-        current_list.append(path)
-        formatted = "[" + ", ".join(f"'{p}'" for p in current_list) + "]"
-        if _run_gsettings(["set", GNOME_MEDIA_KEYS_SCHEMA, "custom-keybindings", formatted]) is None:
-            return False
-
-    rel_schema = f"{GNOME_CUSTOM_KEY_SCHEMA}:{path}"
-    return (
-        _run_gsettings(["set", rel_schema, "name", name]) is not None
-        and _run_gsettings(["set", rel_schema, "command", command]) is not None
-        and _run_gsettings(["set", rel_schema, "binding", binding]) is not None
-    )
-
-
-def apply_gnome_hotkey(binding: str, command: Optional[str] = None) -> tuple[bool, str]:
-    """Register or update the Direct-Type global shortcut in GNOME."""
-    cmd = command or f"{LAUNCHER_PATH} --toggle"
-    ok = _set_custom_key(GNOME_DIRECT_KEY_PATH, "Subh Whisper Direct Type", cmd, binding)
-    if not ok:
-        return False, "Failed to update GNOME Direct-Type shortcut."
-    return True, f"Direct Type bound to {format_hotkey_label(binding)}"
-
-
-def apply_gnome_ui_hotkey(binding: str, command: Optional[str] = None) -> tuple[bool, str]:
-    """Register or update the Floating-UI global shortcut in GNOME."""
-    cmd = command or f"{LAUNCHER_PATH} --toggle-ui"
-    ok = _set_custom_key(GNOME_UI_KEY_PATH, "Subh Whisper Open UI", cmd, binding)
-    if not ok:
-        return False, "Failed to update GNOME UI shortcut."
-    return True, f"UI mode bound to {format_hotkey_label(binding)}"
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+            if enabled and command:
+                winreg.SetValueEx(key, "SubhWhisper", 0, winreg.REG_SZ, command)
+            else:
+                try:
+                    winreg.DeleteValue(key, "SubhWhisper")
+                except FileNotFoundError:
+                    pass
+        return True
+    except OSError:
+        return False
 
 
 def format_hotkey_label(accel: str) -> str:
-    """Convert a GTK/GNOME accelerator string like '<Control><Alt>w' to 'Ctrl + Alt + W'."""
+    """Convert '<Control><Alt>w' to 'Ctrl + Alt + W'."""
     if not accel:
         return "Not set"
     replacements = {
@@ -142,7 +153,8 @@ def format_hotkey_label(accel: str) -> str:
         "<Ctrl>": "Ctrl + ",
         "<Alt>": "Alt + ",
         "<Shift>": "Shift + ",
-        "<Super>": "Super + ",
+        "<Super>": "Win + ",
+        "<Win>": "Win + ",
     }
     label = accel
     for token, pretty in replacements.items():

@@ -1,19 +1,17 @@
-"""Real-time audio streaming via PipeWire/ALSA and local faster-whisper engine."""
+"""Real-time Windows microphone streaming via sounddevice and local faster-whisper engine."""
 
 from __future__ import annotations
 
-import shutil
-import signal
-import subprocess
 import threading
 from dataclasses import dataclass
 from typing import Optional
 
+import ctranslate2
 import numpy as np
+import sounddevice as sd
 from faster_whisper import WhisperModel
 
 SAMPLE_RATE = 16000
-BYTES_PER_SAMPLE = 2
 
 
 @dataclass
@@ -32,138 +30,95 @@ class TranscriptionResult:
 
 
 class AudioRecorder:
-    """Streams microphone input at 16 kHz mono s16 PCM into an in-memory buffer."""
+    """Streams 16 kHz mono int16 PCM microphone input into memory using PortAudio."""
 
     def __init__(self) -> None:
-        self._proc: Optional[subprocess.Popen[bytes]] = None
-        self._reader_thread: Optional[threading.Thread] = None
-        self._pcm_buf = bytearray()
+        self._stream: Optional[sd.InputStream] = None
+        self._chunks: list[np.ndarray] = []
+        self._sample_total = 0
         self._lock = threading.Lock()
-        self._stop_event = threading.Event()
 
     @property
     def is_recording(self) -> bool:
         with self._lock:
-            return self._proc is not None and self._proc.poll() is None
+            return self._stream is not None and self._stream.active
 
     def start(self) -> None:
-        """Start streaming microphone audio into memory."""
         with self._lock:
-            if self._proc is not None and self._proc.poll() is None:
+            if self._stream is not None and self._stream.active:
                 return
+            self._chunks.clear()
+            self._sample_total = 0
 
-            if shutil.which("pw-record"):
-                cmd = [
-                    "pw-record",
-                    "--raw",
-                    f"--rate={SAMPLE_RATE}",
-                    "--channels=1",
-                    "--format=s16",
-                    "-",
-                ]
-            elif shutil.which("arecord"):
-                cmd = [
-                    "arecord",
-                    "-t",
-                    "raw",
-                    "-f",
-                    "S16_LE",
-                    "-r",
-                    str(SAMPLE_RATE),
-                    "-c",
-                    "1",
-                    "-",
-                ]
-            else:
-                raise RuntimeError("Neither pw-record nor arecord is installed.")
+            def callback(indata: np.ndarray, frames: int, _time_info, _status) -> None:
+                with self._lock:
+                    self._chunks.append(indata[:, 0].copy())
+                    self._sample_total += frames
 
-            self._pcm_buf.clear()
-            self._stop_event.clear()
-            self._proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+            self._stream = sd.InputStream(
+                samplerate=SAMPLE_RATE,
+                channels=1,
+                dtype="int16",
+                blocksize=1600,
+                callback=callback,
             )
-            self._reader_thread = threading.Thread(
-                target=self._read_loop, args=(self._proc,), daemon=True
-            )
-            self._reader_thread.start()
-
-    def _read_loop(self, proc: subprocess.Popen[bytes]) -> None:
-        assert proc.stdout is not None
-        while not self._stop_event.is_set():
-            chunk = proc.stdout.read(3200)  # ~100 ms chunks
-            if not chunk:
-                break
-            with self._lock:
-                self._pcm_buf.extend(chunk)
-
-    def snapshot_audio(self) -> np.ndarray:
-        """Return a float32 copy of all PCM audio recorded so far."""
-        with self._lock:
-            usable = len(self._pcm_buf) - (len(self._pcm_buf) % BYTES_PER_SAMPLE)
-            if usable <= 0:
-                return np.empty(0, dtype=np.float32)
-            raw = bytes(self._pcm_buf[:usable])
-        return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            self._stream.start()
 
     def sample_count(self) -> int:
         with self._lock:
-            return len(self._pcm_buf) // BYTES_PER_SAMPLE
+            return self._sample_total
+
+    def snapshot_audio(self) -> np.ndarray:
+        with self._lock:
+            if not self._chunks:
+                return np.empty(0, dtype=np.float32)
+            joined = np.concatenate(self._chunks)
+        return joined.astype(np.float32) / 32768.0
 
     def stop(self) -> np.ndarray:
-        """Stop streaming and return the full captured float32 audio array."""
         with self._lock:
-            proc = self._proc
-            reader = self._reader_thread
-            self._proc = None
-            self._reader_thread = None
-
-        self._stop_event.set()
-        if proc is not None and proc.poll() is None:
-            proc.send_signal(signal.SIGINT)
+            stream = self._stream
+            self._stream = None
+        if stream is not None:
             try:
-                proc.wait(timeout=1.5)
-            except subprocess.TimeoutExpired:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=1.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=1.0)
-        if proc is not None and proc.stdout is not None:
-            try:
-                proc.stdout.close()
-            except OSError:
+                stream.stop()
+                stream.close()
+            except Exception:
                 pass
-        if reader is not None:
-            reader.join(timeout=1.0)
-
         return self.snapshot_audio()
 
 
 class WhisperEngine:
-    """Caches faster-whisper models on CPU and runs local transcription."""
+    """Caches faster-whisper models (auto GPU/CUDA if present, else 2-thread int8 CPU)."""
 
     def __init__(self) -> None:
         self._models: dict[str, WhisperModel] = {}
         self._lock = threading.Lock()
 
+    @staticmethod
+    def _device_config() -> tuple[str, str, int]:
+        try:
+            if ctranslate2.get_cuda_device_count() > 0:
+                return "cuda", "float16", 0
+        except Exception:
+            pass
+        return "cpu", "int8", 2
+
     def get_model(self, model_name: str) -> WhisperModel:
         with self._lock:
             model = self._models.get(model_name)
             if model is None:
-                # Keep at most 2 models (e.g., fast live model + final accuracy model)
                 if len(self._models) >= 2:
                     oldest_key = next(iter(self._models))
                     self._models.pop(oldest_key, None)
-                model = WhisperModel(
-                    model_name,
-                    device="cpu",
-                    compute_type="int8",
-                    cpu_threads=2,
-                )
+                device, compute_type, threads = self._device_config()
+                kwargs: dict[str, object] = {
+                    "device": device,
+                    "compute_type": compute_type,
+                }
+                if threads > 0:
+                    kwargs["cpu_threads"] = threads
+                model = WhisperModel(model_name, **kwargs)
                 self._models[model_name] = model
             return model
 
